@@ -37,6 +37,69 @@ it('rejects unbounded values', function (): void {
     expect(fn (): DataChartInputData => DataChartInputData::validateAndCreate(['title' => 'Chart', 'type' => 'bar', 'series' => [['label' => 'S', 'points' => [['label' => 'P', 'value' => INF]]]]]))->toThrow(ValidationException::class);
 });
 
+it('renders a labelled public chart scale and keeps the exact values in the table', function (array $values, array $labels, string $type = 'bar'): void {
+    $points = [];
+    foreach ($values as $index => $value) {
+        $points[] = ['label' => 'Point ' . $index, 'value' => $value];
+    }
+
+    $data = DataChartRenderData::from(['title' => 'Balance', 'type' => $type, 'series' => [['label' => 'Actual', 'points' => $points]]]);
+    $html = view('capell-widget-data-chart::widget', ['renderData' => $data])->render();
+    $document = HTMLDocument::createFromString($html, LIBXML_NOERROR);
+    $ticks = [];
+    foreach ($document->querySelectorAll('svg g[aria-hidden="true"] text') as $tick) {
+        $ticks[] = $tick->textContent;
+    }
+
+    expect($ticks)->toBe($labels);
+    expect($document->querySelectorAll('tbody tr'))->toHaveCount(count($values));
+    foreach ($document->querySelectorAll('tbody td:last-child') as $index => $cell) {
+        expect($cell->textContent)->toBe((string) $values[$index]);
+    }
+})->with([
+    'rounded maximum' => [[20, 92], ['0', '25', '50', '75', '100']],
+    'all zero' => [[0, 0], ['0', '0.25', '0.5', '0.75', '1']],
+    'single value' => [[7], ['0', '2', '4', '6', '8']],
+    'negative only' => [[-7], ['-8', '-6', '-4', '-2', '0']],
+    'signed decimals' => [[-0.3, 0.6], ['-0.5', '-0.25', '0', '0.25', '0.5', '0.75']],
+    'large values' => [[1000000], ['0', '250000', '500000', '750000', '1000000']],
+    'tiny values stay plain decimals' => [[0.00002], ['0', '0.000005', '0.00001', '0.000015', '0.00002']],
+    'line chart rounded maximum' => [[20, 92], ['0', '25', '50', '75', '100'], 'line'],
+    'line chart negative only' => [[-7, -2], ['-8', '-6', '-4', '-2', '0'], 'line'],
+    'line chart signed decimals' => [[-0.3, 0.6], ['-0.5', '-0.25', '0', '0.25', '0.5', '0.75'], 'line'],
+]);
+
+it('fits the labelled scale to the plot area and places each bar at its value', function (): void {
+    $data = DataChartRenderData::from(['title' => 'Balance', 'type' => 'bar', 'series' => [['label' => 'Actual', 'points' => [
+        ['label' => 'Low', 'value' => 20],
+        ['label' => 'High', 'value' => 92],
+    ]]]]);
+    $document = HTMLDocument::createFromString(view('capell-widget-data-chart::widget', ['renderData' => $data])->render(), LIBXML_NOERROR);
+    $labels = [];
+    $labelYs = [];
+    foreach ($document->querySelectorAll('svg g[aria-hidden="true"] text') as $label) {
+        $labels[] = $label->textContent;
+        $labelYs[] = (float) $label->getAttribute('y') - 5;
+    }
+
+    $barTops = [];
+    foreach ($document->querySelectorAll('svg rect[height]') as $bar) {
+        $barTops[] = (float) $bar->getAttribute('y');
+    }
+
+    expect($labels)->toBe(['0', '25', '50', '75', '100']);
+    $zeroY = $labelYs[0];
+    $hundredY = $labelYs[4];
+    $pixelsPerUnit = ($zeroY - $hundredY) / 100;
+
+    // The outer ticks bound the plot area (y 30 to 190), so no label falls outside the chart.
+    expect($zeroY)->toEqualWithDelta(190.0, 0.01)
+        ->and($hundredY)->toEqualWithDelta(30.0, 0.01)
+        ->and($barTops)->toHaveCount(2)
+        ->and($barTops[0] ?? null)->toEqualWithDelta($zeroY - 20 * $pixelsPerUnit, 0.01)
+        ->and($barTops[1] ?? null)->toEqualWithDelta($zeroY - 92 * $pixelsPerUnit, 0.01);
+});
+
 it('renders signed bars around zero and preserves series in connected lines', function (): void {
     $input = ['title' => 'Balance', 'type' => 'bar', 'series' => [
         ['label' => 'Actual', 'points' => [['label' => 'Jan', 'value' => -20], ['label' => 'Feb', 'value' => 20]]],

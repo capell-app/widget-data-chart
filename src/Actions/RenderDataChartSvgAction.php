@@ -36,6 +36,13 @@ final class RenderDataChartSvgAction
             return '';
         }
 
+        $ticks = [];
+        if ($data->type !== 'donut') {
+            $ticks = $this->scaleTicks($minimum, $maximum);
+            $minimum = $ticks[0];
+            $maximum = $ticks[array_key_last($ticks)];
+        }
+
         $range = $maximum - $minimum;
         if ($range === 0.0) {
             $range = 1.0;
@@ -43,7 +50,8 @@ final class RenderDataChartSvgAction
 
         $y = static fn (float $value): float => 190 - (($value - $minimum) / $range * 160);
         $zero = $y(0);
-        $step = 520 / max(1, count($categories));
+        $plotLeft = 110;
+        $step = (560 - $plotLeft) / max(1, count($categories));
         $seriesCount = max(1, $data->series->count());
         $marks = '';
         foreach (array_values($data->series->items()) as $seriesIndex => $series) {
@@ -61,7 +69,7 @@ final class RenderDataChartSvgAction
                 $occurrence = $occurrences[$point->label] ?? 0;
                 $occurrences[$point->label] = $occurrence + 1;
                 $categoryIndex = array_search(['label' => $point->label, 'occurrence' => $occurrence], $categories, true);
-                $x = 40 + ((is_int($categoryIndex) ? $categoryIndex : 0) + 0.5) * $step;
+                $x = $plotLeft + ((is_int($categoryIndex) ? $categoryIndex : 0) + 0.5) * $step;
                 $pointY = $y($point->value);
                 $title = '<title>' . $name . ' — ' . $this->escape($point->label) . ': ' . $point->value . '</title>';
                 if ($data->type === 'donut') {
@@ -104,9 +112,18 @@ final class RenderDataChartSvgAction
         }
 
         if ($data->type !== 'donut') {
-            $marks .= sprintf('<line x1="40" x2="560" y1="%.2F" y2="%.2F" stroke="currentColor"/><text x="2" y="%.2F" fill="currentColor">0</text>', $zero, $zero, $zero);
+            $marks .= sprintf('<line x1="%d" x2="560" y1="%.2F" y2="%.2F" stroke="currentColor"/>', $plotLeft, $zero, $zero);
+            $marks .= '<g aria-hidden="true" font-size="14" fill="currentColor">';
+            $marks .= sprintf('<line x1="%1$d" x2="%1$d" y1="30" y2="190" stroke="currentColor"/>', $plotLeft);
+            foreach ($ticks as $tick) {
+                $tickY = $y($tick);
+                $marks .= sprintf('<line x1="%d" x2="%d" y1="%.2F" y2="%.2F" stroke="currentColor"/><text x="%d" y="%.2F" text-anchor="end">%s</text>', $plotLeft - 5, $plotLeft, $tickY, $tickY, $plotLeft - 9, $tickY + 5, $this->formatTick($tick));
+            }
+
+            $marks .= '</g>';
+
             foreach ($categories as $index => $category) {
-                $marks .= sprintf('<text x="%.2F" y="215" text-anchor="middle" fill="currentColor">%s</text>', 40 + ($index + 0.5) * $step, $this->escape($category['label']));
+                $marks .= sprintf('<text x="%.2F" y="215" text-anchor="middle" fill="currentColor">%s</text>', $plotLeft + ($index + 0.5) * $step, $this->escape($category['label']));
             }
         }
 
@@ -115,6 +132,51 @@ final class RenderDataChartSvgAction
         $height = $data->type === 'donut' ? (int) ceil($seriesCount / 2) * 220 : ($seriesCount > 1 ? 240 + $seriesCount * 24 : 220);
 
         return '<svg viewBox="0 0 600 ' . $height . '" role="img" aria-label="' . $this->escape($data->title) . '"><defs>' . $patterns . '</defs>' . $marks . '</svg>';
+    }
+
+    /** @return non-empty-list<float> */
+    private function scaleTicks(float $minimum, float $maximum): array
+    {
+        if ($minimum === $maximum) {
+            $maximum = 1.0;
+        }
+
+        $targetStep = max(1e-323, ($maximum - $minimum) / 4);
+        $exponent = (int) floor(log10($targetStep));
+        $step = (float) ('1e' . ($exponent + 1));
+        foreach ([1, 2, 2.5, 5] as $multiplier) {
+            $candidate = (float) ($multiplier . 'e' . $exponent);
+            if ($candidate >= $targetStep) {
+                $step = $candidate;
+                break;
+            }
+        }
+
+        $first = (int) floor($minimum / $step);
+        $last = (int) ceil($maximum / $step);
+        if ($last - $first < 3) {
+            // Keep zero at the end of an entirely negative scale.
+            if ($last === 0) {
+                $first = -3;
+            } else {
+                $last = $first + 3;
+            }
+        }
+
+        $ticks = [$first * $step];
+        for ($index = $first + 1; $index <= $last; $index++) {
+            $ticks[] = $index * $step;
+        }
+
+        return $ticks;
+    }
+
+    /** Plain decimal text: %H switches to scientific notation below 0.0001, which readers cannot parse as an axis label. */
+    private function formatTick(float $tick): string
+    {
+        $text = rtrim(rtrim(number_format($tick, 12, '.', ''), '0'), '.');
+
+        return $text === '' || $text === '-0' ? '0' : $text;
     }
 
     private function escape(string $value): string
