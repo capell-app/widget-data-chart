@@ -46,6 +46,9 @@
             "class": "Capell\\WidgetDataChart\\WidgetDataChartContribution"
         }
     ],
+    "uninstall": {
+        "dataBehaviour": "keeps"
+    },
     "database": {
         "migrations": false,
         "settings": false,
